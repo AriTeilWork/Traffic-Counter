@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Traffic Counter">
+  <rect width="512" height="512" rx="96" fill="#0f766e"/>
+  <path fill="#fbbf24" d="M116 363h280v42H116z"/>
+  <path fill="#f8fafc" d="M143 127h226c23 0 42 19 42 42v120c0 23-19 42-42 42H143c-23 0-42-19-42-42V169c0-23 19-42 42-42z"/>
+  <path fill="#0f172a" d="M161 199h190v42H161zM161 263h118v42H161z"/>
+  <circle cx="357" cy="284" r="28" fill="#dc2626"/>
+  <circle cx="357" cy="223" r="28" fill="#16a34a"/>
+</svg>
