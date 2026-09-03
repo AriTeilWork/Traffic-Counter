@@ -24,11 +24,15 @@ export function readSyncEndpoint() {
   return window.localStorage.getItem(SYNC_ENDPOINT_STORAGE_KEY) ?? '';
 }
 
-export async function syncPendingRecords(snapshot: TrafficSnapshot): Promise<SyncOutcome> {
+export async function syncPendingRecords(
+  snapshot: TrafficSnapshot,
+): Promise<SyncOutcome> {
   const pendingSessions = snapshot.sessions.filter(
     (session) => session.syncState === 'pending',
   );
-  const pendingEvents = snapshot.events.filter((event) => event.syncState === 'pending');
+  const pendingEvents = snapshot.events.filter(
+    (event) => event.syncState === 'pending',
+  );
 
   if (pendingSessions.length === 0 && pendingEvents.length === 0) {
     return {
@@ -42,7 +46,8 @@ export async function syncPendingRecords(snapshot: TrafficSnapshot): Promise<Syn
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return {
       status: 'offline',
-      message: 'Offline mode is active. Records will stay queued on this device.',
+      message:
+        'Offline mode is active. Unsynced records will stay on this device.',
       syncedEventIds: [],
       syncedSessionIds: [],
     };
@@ -53,7 +58,8 @@ export async function syncPendingRecords(snapshot: TrafficSnapshot): Promise<Syn
   if (!endpoint) {
     return {
       status: 'not-configured',
-      message: 'Local-only mode is active. A backend endpoint can be added later.',
+      message:
+        'Local-only mode is active. A backend endpoint can be added later.',
       syncedEventIds: [],
       syncedSessionIds: [],
     };
@@ -77,14 +83,15 @@ export async function syncPendingRecords(snapshot: TrafficSnapshot): Promise<Syn
 
     return {
       status: 'synced',
-      message: 'Queued records were sent to the configured backend.',
+      message: 'Unsynced records were sent to the configured backend.',
       syncedEventIds: pendingEvents.map((event) => event.id),
       syncedSessionIds: pendingSessions.map((session) => session.id),
     };
   } catch {
     return {
       status: 'failed',
-      message: 'Sync could not complete. Records are still safe on this device.',
+      message:
+        'Sync could not complete. Records are still safe on this device.',
       syncedEventIds: [],
       syncedSessionIds: [],
     };

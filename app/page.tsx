@@ -84,6 +84,8 @@ type WebMcpDocument = Document & {
   modelContext?: WebMcpContext;
 };
 
+const COUNT_INTERVAL_MINUTES = 15;
+
 type VehicleUi = {
   id: VehicleType;
   label: string;
@@ -99,7 +101,8 @@ const VEHICLE_UI: VehicleUi[] = [
     label: 'Bicycle',
     plural: 'Bicycles',
     icon: Bike,
-    className: 'border-emerald-300 bg-emerald-50 text-emerald-950 hover:bg-emerald-100',
+    className:
+      'border-emerald-300 bg-emerald-50 text-emerald-950 hover:bg-emerald-100',
     barClassName: 'bg-emerald-500',
   },
   {
@@ -131,7 +134,8 @@ const VEHICLE_UI: VehicleUi[] = [
     label: 'E-scooter',
     plural: 'E-scooters',
     icon: Zap,
-    className: 'border-violet-300 bg-violet-50 text-violet-950 hover:bg-violet-100',
+    className:
+      'border-violet-300 bg-violet-50 text-violet-950 hover:bg-violet-100',
     barClassName: 'bg-violet-500',
   },
 ];
@@ -184,6 +188,73 @@ function formatTime(iso?: string) {
   }).format(new Date(iso));
 }
 
+function pad2(value: number) {
+  return value.toString().padStart(2, '0');
+}
+
+function formatLocalDateTimeForExport(iso?: string) {
+  if (!iso) {
+    return '';
+  }
+
+  const date = new Date(iso);
+
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+
+  const offsetMinutes = -date.getTimezoneOffset();
+  const offsetSign = offsetMinutes >= 0 ? '+' : '-';
+  const absoluteOffset = Math.abs(offsetMinutes);
+  const offset = `${offsetSign}${pad2(Math.floor(absoluteOffset / 60))}:${pad2(absoluteOffset % 60)}`;
+
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(
+    date.getHours(),
+  )}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())} UTC${offset}`;
+}
+
+function getLocalTimeZone() {
+  return (
+    Intl.DateTimeFormat().resolvedOptions().timeZone || 'local-device-time'
+  );
+}
+
+function getIntervalStart(
+  iso: string,
+  intervalMinutes = COUNT_INTERVAL_MINUTES,
+) {
+  const date = new Date(iso);
+
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+
+  const intervalStartMinute =
+    Math.floor(date.getMinutes() / intervalMinutes) * intervalMinutes;
+  date.setMinutes(intervalStartMinute, 0, 0);
+
+  return date.toISOString();
+}
+
+function getIntervalEnd(
+  intervalStartIso: string,
+  intervalMinutes = COUNT_INTERVAL_MINUTES,
+) {
+  if (!intervalStartIso) {
+    return '';
+  }
+
+  const date = new Date(intervalStartIso);
+
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+
+  date.setMinutes(date.getMinutes() + intervalMinutes);
+
+  return date.toISOString();
+}
+
 function formatDuration(ms: number) {
   if (!Number.isFinite(ms) || ms <= 0) {
     return '00:00';
@@ -214,7 +285,8 @@ function getCounts(events: CountEvent[]) {
   return VEHICLE_TYPES.reduce(
     (counts, vehicleType) => ({
       ...counts,
-      [vehicleType]: events.filter((event) => event.vehicleType === vehicleType).length,
+      [vehicleType]: events.filter((event) => event.vehicleType === vehicleType)
+        .length,
     }),
     {} as Record<VehicleType, number>,
   );
@@ -238,12 +310,18 @@ function getRatePerHour(total: number, durationMs: number) {
   return total / hours;
 }
 
+function formatShare(count: number, total: number) {
+  return total > 0 ? `${Math.round((count / total) * 100)}%` : '0%';
+}
+
 function coordsLabel(point?: GeoPoint) {
   if (!point) {
     return 'No GPS';
   }
 
-  const accuracy = point.accuracy ? `, +/- ${Math.round(point.accuracy)} m` : '';
+  const accuracy = point.accuracy
+    ? `, +/- ${Math.round(point.accuracy)} m`
+    : '';
   return `${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}${accuracy}`;
 }
 
@@ -259,14 +337,28 @@ function escapeCsv(value: string | number | undefined) {
 
 function buildCsv(sessions: CountSession[], events: CountEvent[]) {
   const header = [
+    'survey_type',
+    'count_method',
+    'count_unit',
+    'time_zone',
     'session_id',
     'session_name',
     'session_location',
     'session_start_time',
+    'session_start_local_time',
     'session_end_time',
+    'session_end_local_time',
+    'interval_minutes',
+    'interval_start_time',
+    'interval_start_local_time',
+    'interval_end_time',
+    'interval_end_local_time',
     'event_id',
     'vehicle_type',
+    'direction',
+    'movement',
     'event_time',
+    'local_event_time',
     'event_location',
     'latitude',
     'longitude',
@@ -276,16 +368,32 @@ function buildCsv(sessions: CountSession[], events: CountEvent[]) {
   const sessionById = new Map(sessions.map((session) => [session.id, session]));
   const rows = events.map((event) => {
     const session = sessionById.get(event.sessionId);
+    const intervalStart = getIntervalStart(event.timestamp);
+    const intervalEnd = getIntervalEnd(intervalStart);
 
     return [
+      'manual_classified_traffic_count',
+      'manual_tap_counter',
+      'vehicle',
+      getLocalTimeZone(),
       event.sessionId,
       session?.name,
       session?.locationLabel,
       session?.startTime,
+      formatLocalDateTimeForExport(session?.startTime),
       session?.endTime,
+      formatLocalDateTimeForExport(session?.endTime),
+      COUNT_INTERVAL_MINUTES,
+      intervalStart,
+      formatLocalDateTimeForExport(intervalStart),
+      intervalEnd,
+      formatLocalDateTimeForExport(intervalEnd),
       event.id,
       event.vehicleType,
+      'all_observed_directions',
+      'all_movements_combined',
       event.timestamp,
+      formatLocalDateTimeForExport(event.timestamp),
       event.locationLabel,
       event.location?.latitude,
       event.location?.longitude,
@@ -299,7 +407,20 @@ function buildCsv(sessions: CountSession[], events: CountEvent[]) {
   return [header.join(','), ...rows].join('\n');
 }
 
-function downloadText(filename: string, content: string, type = 'text/csv;charset=utf-8') {
+function makeExportFilenameBase(session: CountSession) {
+  return (
+    session.name
+      .replace(/[^a-z0-9]+/gi, '-')
+      .replace(/^-|-$/g, '')
+      .toLowerCase() || 'traffic-count'
+  );
+}
+
+function downloadText(
+  filename: string,
+  content: string,
+  type = 'text/csv;charset=utf-8',
+) {
   const blob = new Blob([content], { type });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -311,22 +432,48 @@ function downloadText(filename: string, content: string, type = 'text/csv;charse
   URL.revokeObjectURL(url);
 }
 
-function buildReportText(session: CountSession, events: CountEvent[], now: number) {
+function buildReportText(
+  session: CountSession,
+  events: CountEvent[],
+  now: number,
+) {
   const counts = getCounts(events);
   const total = getTotal(events);
   const durationMs = getSessionDuration(session, now);
+  const latestRecords = events
+    .slice()
+    .reverse()
+    .slice(0, 8)
+    .map((event) => {
+      const vehicle = VEHICLE_UI.find((item) => item.id === event.vehicleType);
+      return `${vehicle?.label ?? event.vehicleType}: ${formatLocalDateTimeForExport(event.timestamp)}`;
+    });
   const lines = [
     'Traffic count report',
     `Session: ${session.name}`,
     `Location: ${session.locationLabel}`,
     `GPS: ${coordsLabel(session.location)}`,
+    'Method: Manual classified traffic count',
+    `Raw CSV interval: ${COUNT_INTERVAL_MINUTES} minutes`,
+    `Time zone: ${getLocalTimeZone()}`,
     `Started: ${formatDateTime(session.startTime)}`,
+    `Started local: ${formatLocalDateTimeForExport(session.startTime)}`,
     `Ended: ${formatDateTime(session.endTime)}`,
+    `Ended local: ${session.endTime ? formatLocalDateTimeForExport(session.endTime) : 'Still running'}`,
     `Duration: ${formatDuration(durationMs)}`,
     `Total: ${total}`,
     `Rate: ${Math.round(getRatePerHour(total, durationMs))} vehicles/hour`,
     '',
-    ...VEHICLE_UI.map((vehicle) => `${vehicle.plural}: ${counts[vehicle.id]}`),
+    'Counts',
+    ...VEHICLE_UI.map((vehicle) => {
+      const count = counts[vehicle.id];
+      return `${vehicle.plural}: ${count} (${formatShare(count, total)})`;
+    }),
+    '',
+    'Latest records',
+    ...(latestRecords.length > 0
+      ? latestRecords
+      : ['No records in this session.']),
   ];
 
   return lines.join('\n');
@@ -366,7 +513,10 @@ function readOptionalString(input: Record<string, unknown>, key: string) {
 function readVehicleType(input: Record<string, unknown>) {
   const value = input.vehicleType;
 
-  if (typeof value !== 'string' || !VEHICLE_TYPES.includes(value as VehicleType)) {
+  if (
+    typeof value !== 'string' ||
+    !VEHICLE_TYPES.includes(value as VehicleType)
+  ) {
     throw new Error('vehicleType must be one of the supported vehicle types.');
   }
 
@@ -386,7 +536,8 @@ export default function Home() {
   const [isOnline, setIsOnline] = useState(true);
   const [isLocating, setIsLocating] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
-  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [installPrompt, setInstallPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
   const [message, setMessage] = useState('Local database is ready.');
   const [error, setError] = useState('');
   const [now, setNow] = useState(() => Date.now());
@@ -417,7 +568,11 @@ export default function Home() {
           setSelectedReportSessionId(snapshot.sessions[0].id);
         }
       } catch (loadError) {
-        setError(loadError instanceof Error ? loadError.message : 'Could not open local storage.');
+        setError(
+          loadError instanceof Error
+            ? loadError.message
+            : 'Could not open local storage.',
+        );
       } finally {
         if (!cancelled) {
           setIsLoading(false);
@@ -460,17 +615,21 @@ export default function Home() {
 
     window.addEventListener('beforeinstallprompt', capturePrompt);
 
-    return () => window.removeEventListener('beforeinstallprompt', capturePrompt);
+    return () =>
+      window.removeEventListener('beforeinstallprompt', capturePrompt);
   }, []);
 
-  const activeSession = sessions.find((session) => session.id === activeSessionId) ?? null;
+  const activeSession =
+    sessions.find((session) => session.id === activeSessionId) ?? null;
   const activeEvents = useMemo(
     () => (activeSession ? getSessionEvents(activeSession.id, events) : []),
     [activeSession, events],
   );
   const activeCounts = useMemo(() => getCounts(activeEvents), [activeEvents]);
   const activeTotal = getTotal(activeEvents);
-  const activeDurationMs = activeSession ? getSessionDuration(activeSession, now) : 0;
+  const activeDurationMs = activeSession
+    ? getSessionDuration(activeSession, now)
+    : 0;
   const activeRate = getRatePerHour(activeTotal, activeDurationMs);
   const lastEvent = activeEvents[activeEvents.length - 1];
   const pendingCount =
@@ -487,7 +646,10 @@ export default function Home() {
 
   const replaceSession = useCallback((session: CountSession) => {
     setSessions((current) =>
-      sortSessions([session, ...current.filter((item) => item.id !== session.id)]),
+      sortSessions([
+        session,
+        ...current.filter((item) => item.id !== session.id),
+      ]),
     );
   }, []);
 
@@ -529,7 +691,9 @@ export default function Home() {
           replaceSession(updated);
         }
 
-        setMessage(`GPS locked within about ${Math.round(position.coords.accuracy)} m.`);
+        setMessage(
+          `GPS locked within about ${Math.round(position.coords.accuracy)} m.`,
+        );
         setIsLocating(false);
       },
       () => {
@@ -541,13 +705,19 @@ export default function Home() {
   }
 
   const createSession = useCallback(
-    async (input?: { name?: string; locationLabel?: string; location?: GeoPoint }) => {
+    async (input?: {
+      name?: string;
+      locationLabel?: string;
+      location?: GeoPoint;
+    }) => {
       const timestamp = new Date().toISOString();
       const session: CountSession = {
         id: createId(),
         name: input?.name?.trim() || sessionName.trim() || makeSessionName(),
         locationLabel:
-          input?.locationLabel?.trim() || locationLabel.trim() || 'Unlabelled location',
+          input?.locationLabel?.trim() ||
+          locationLabel.trim() ||
+          'Unlabelled location',
         location: input?.location ?? draftLocation,
         status: 'active',
         startTime: timestamp,
@@ -646,7 +816,9 @@ export default function Home() {
         setEvents((current) => sortEvents([...current, event]));
         replaceSession(updatedSession);
         const vehicle = VEHICLE_UI.find((item) => item.id === vehicleType);
-        setMessage(`Saved ${vehicle?.label ?? vehicleType} at ${formatTime(timestamp)}.`);
+        setMessage(
+          `Saved ${vehicle?.label ?? vehicleType} at ${formatTime(timestamp)}.`,
+        );
         return event;
       } catch {
         setError('Could not save this count.');
@@ -672,9 +844,15 @@ export default function Home() {
 
     try {
       await deleteCountEvent(lastEvent.id);
-      setEvents((current) => current.filter((event) => event.id !== lastEvent.id));
-      const vehicle = VEHICLE_UI.find((item) => item.id === lastEvent.vehicleType);
-      setMessage(`Removed ${vehicle?.label ?? lastEvent.vehicleType} from ${formatTime(lastEvent.timestamp)}.`);
+      setEvents((current) =>
+        current.filter((event) => event.id !== lastEvent.id),
+      );
+      const vehicle = VEHICLE_UI.find(
+        (item) => item.id === lastEvent.vehicleType,
+      );
+      setMessage(
+        `Removed ${vehicle?.label ?? lastEvent.vehicleType} from ${formatTime(lastEvent.timestamp)}.`,
+      );
     } catch {
       setError('Could not undo the last count.');
     }
@@ -682,13 +860,27 @@ export default function Home() {
 
   function exportSessionCsv(session: CountSession) {
     const sessionEvents = getSessionEvents(session.id, events);
-    const filename = `${session.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-traffic.csv`;
+    const filename = `${makeExportFilenameBase(session)}-traffic.csv`;
     downloadText(filename, buildCsv([session], sessionEvents));
     setMessage(`CSV exported for ${session.name}.`);
   }
 
+  function exportReportSummary(session: CountSession) {
+    const sessionEvents = getSessionEvents(session.id, events);
+    const filename = `${makeExportFilenameBase(session)}-summary.txt`;
+    downloadText(
+      filename,
+      buildReportText(session, sessionEvents, now),
+      'text/plain;charset=utf-8',
+    );
+    setMessage(`Summary exported for ${session.name}.`);
+  }
+
   function exportAllCsv() {
-    downloadText('traffic-counter-all-sessions.csv', buildCsv(sessions, events));
+    downloadText(
+      'traffic-counter-all-sessions.csv',
+      buildCsv(sessions, events),
+    );
     setMessage('CSV exported for all sessions.');
   }
 
@@ -697,7 +889,11 @@ export default function Home() {
       return;
     }
 
-    const report = buildReportText(selectedReportSession, selectedReportEvents, now);
+    const report = buildReportText(
+      selectedReportSession,
+      selectedReportEvents,
+      now,
+    );
 
     try {
       await navigator.clipboard.writeText(report);
@@ -746,9 +942,9 @@ export default function Home() {
 
     function register(tool: WebMcpTool) {
       try {
-        void Promise.resolve(registerTool(tool, { signal: lifecycle.signal })).catch(
-          () => undefined,
-        );
+        void Promise.resolve(
+          registerTool(tool, { signal: lifecycle.signal }),
+        ).catch(() => undefined);
       } catch {
         return;
       }
@@ -757,7 +953,8 @@ export default function Home() {
     register({
       name: 'get_traffic_counter_snapshot',
       title: 'Get traffic counter snapshot',
-      description: 'Read the current traffic counter sessions, counts, and sync queue.',
+      description:
+        'Read the current traffic counter sessions, counts, and unsynced records.',
       inputSchema: {
         type: 'object',
         properties: {},
@@ -813,7 +1010,8 @@ export default function Home() {
     register({
       name: 'add_traffic_count',
       title: 'Add traffic count',
-      description: 'Add one count to the active visible traffic counting session.',
+      description:
+        'Add one count to the active visible traffic counting session.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -852,13 +1050,25 @@ export default function Home() {
         const session = await stopSession();
 
         return session
-          ? { sessionId: session.id, status: session.status, endTime: session.endTime }
+          ? {
+              sessionId: session.id,
+              status: session.status,
+              endTime: session.endTime,
+            }
           : { sessionId: null, status: 'no-active-session' };
       },
     });
 
     return () => lifecycle.abort();
-  }, [activeSessionId, addCount, createSession, events, pendingCount, sessions, stopSession]);
+  }, [
+    activeSessionId,
+    addCount,
+    createSession,
+    events,
+    pendingCount,
+    sessions,
+    stopSession,
+  ]);
 
   return (
     <main className="min-h-screen bg-[#f7f2e8] text-slate-950">
@@ -873,7 +1083,9 @@ export default function Home() {
                 <p className="text-xs font-semibold uppercase text-slate-600">
                   Vaasa field counter
                 </p>
-                <h1 className="text-2xl font-bold sm:text-3xl">Traffic Counter</h1>
+                <h1 className="text-2xl font-bold sm:text-3xl">
+                  Traffic Counter
+                </h1>
               </div>
             </div>
           </div>
@@ -895,12 +1107,19 @@ export default function Home() {
               )}
               {isOnline ? 'Online' : 'Offline'}
             </Badge>
-            <Badge variant="outline" className="h-8 rounded-lg border-slate-300 bg-white px-3 text-sm">
+            <Badge
+              variant="outline"
+              className="h-8 rounded-lg border-slate-300 bg-white px-3 text-sm"
+            >
               <Cloud aria-hidden="true" className="size-4" />
-              {pendingCount} queued
+              {pendingCount} unsynced
             </Badge>
             {installPrompt ? (
-              <Button variant="outline" className="h-9 bg-white" onClick={handleInstall}>
+              <Button
+                variant="outline"
+                className="h-9 bg-white"
+                onClick={handleInstall}
+              >
                 <Download aria-hidden="true" className="size-4" />
                 Install
               </Button>
@@ -962,10 +1181,17 @@ export default function Home() {
                           Started {formatTime(activeSession.startTime)}
                         </span>
                       </div>
-                      <h2 className="mt-2 break-words text-2xl font-bold">{activeSession.name}</h2>
+                      <h2 className="mt-2 break-words text-2xl font-bold">
+                        {activeSession.name}
+                      </h2>
                       <p className="mt-1 flex items-center gap-2 text-sm text-slate-600">
-                        <MapPin aria-hidden="true" className="size-4 shrink-0" />
-                        <span className="break-words">{activeSession.locationLabel}</span>
+                        <MapPin
+                          aria-hidden="true"
+                          className="size-4 shrink-0"
+                        />
+                        <span className="break-words">
+                          {activeSession.locationLabel}
+                        </span>
                       </p>
                     </div>
 
@@ -988,7 +1214,10 @@ export default function Home() {
                         <MapPin aria-hidden="true" className="size-4" />
                         GPS
                       </Button>
-                      <Button className="h-11 bg-rose-700 text-white hover:bg-rose-800" onClick={handleStopSession}>
+                      <Button
+                        className="h-11 bg-rose-700 text-white hover:bg-rose-800"
+                        onClick={handleStopSession}
+                      >
                         <Square aria-hidden="true" className="size-4" />
                         Stop
                       </Button>
@@ -997,8 +1226,14 @@ export default function Home() {
 
                   <div className="mt-3 grid grid-cols-3 gap-2">
                     <Metric label="Total" value={activeTotal.toString()} />
-                    <Metric label="Time" value={formatDuration(activeDurationMs)} />
-                    <Metric label="/ hour" value={Math.round(activeRate).toString()} />
+                    <Metric
+                      label="Time"
+                      value={formatDuration(activeDurationMs)}
+                    />
+                    <Metric
+                      label="/ hour"
+                      value={Math.round(activeRate).toString()}
+                    />
                   </div>
                 </div>
               ) : (
@@ -1007,7 +1242,9 @@ export default function Home() {
                     <span className="flex size-9 items-center justify-center rounded-lg bg-teal-700 text-white">
                       <Play aria-hidden="true" className="size-5" />
                     </span>
-                    <h2 className="text-xl font-bold">Start counting session</h2>
+                    <h2 className="text-xl font-bold">
+                      Start counting session
+                    </h2>
                   </div>
 
                   <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -1028,7 +1265,9 @@ export default function Home() {
                         className="h-12 bg-white text-base"
                         placeholder="Junction, street, Vaasa"
                         value={locationLabel}
-                        onChange={(event) => setLocationLabel(event.target.value)}
+                        onChange={(event) =>
+                          setLocationLabel(event.target.value)
+                        }
                       />
                     </div>
                   </div>
@@ -1043,7 +1282,10 @@ export default function Home() {
                       <MapPin aria-hidden="true" className="size-4" />
                       {isLocating ? 'Getting GPS' : 'Use GPS'}
                     </Button>
-                    <Button className="h-12 bg-teal-700 text-white hover:bg-teal-800" onClick={handleStartSession}>
+                    <Button
+                      className="h-12 bg-teal-700 text-white hover:bg-teal-800"
+                      onClick={handleStartSession}
+                    >
                       <Play aria-hidden="true" className="size-4" />
                       Start session
                     </Button>
@@ -1075,7 +1317,9 @@ export default function Home() {
                     >
                       <Icon aria-hidden="true" className="size-7 sm:size-9" />
                       <span>{vehicle.label}</span>
-                      <span className="text-3xl leading-none sm:text-4xl">{count}</span>
+                      <span className="text-3xl leading-none sm:text-4xl">
+                        {count}
+                      </span>
                     </Button>
                   );
                 })}
@@ -1107,9 +1351,16 @@ export default function Home() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-xl font-bold">Counting sessions</h2>
-                  <p className="mt-1 text-sm text-slate-600">{sessions.length} saved locally</p>
+                  <p className="mt-1 text-sm text-slate-600">
+                    {sessions.length} saved locally
+                  </p>
                 </div>
-                <Button variant="outline" className="h-10 bg-white" onClick={exportAllCsv} disabled={events.length === 0}>
+                <Button
+                  variant="outline"
+                  className="h-10 bg-white"
+                  onClick={exportAllCsv}
+                  disabled={events.length === 0}
+                >
                   <Download aria-hidden="true" className="size-4" />
                   Export all CSV
                 </Button>
@@ -1148,8 +1399,12 @@ export default function Home() {
                               {formatDateTime(session.startTime)}
                             </span>
                           </div>
-                          <h3 className="mt-2 break-words text-lg font-bold">{session.name}</h3>
-                          <p className="mt-1 text-sm text-slate-600">{session.locationLabel}</p>
+                          <h3 className="mt-2 break-words text-lg font-bold">
+                            {session.name}
+                          </h3>
+                          <p className="mt-1 text-sm text-slate-600">
+                            {session.locationLabel}
+                          </p>
                         </div>
                         <strong className="text-3xl">{total}</strong>
                       </div>
@@ -1202,7 +1457,9 @@ export default function Home() {
                 <div>
                   <h2 className="text-xl font-bold">Report view</h2>
                   <p className="mt-1 text-sm text-slate-600">
-                    {selectedReportSession ? selectedReportSession.locationLabel : 'No session selected'}
+                    {selectedReportSession
+                      ? selectedReportSession.locationLabel
+                      : 'No session selected'}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -1218,8 +1475,26 @@ export default function Home() {
                   <Button
                     variant="outline"
                     className="h-10 bg-white"
-                    onClick={() => selectedReportSession && exportSessionCsv(selectedReportSession)}
-                    disabled={!selectedReportSession || selectedReportEvents.length === 0}
+                    onClick={() =>
+                      selectedReportSession &&
+                      exportReportSummary(selectedReportSession)
+                    }
+                    disabled={!selectedReportSession}
+                  >
+                    <FileText aria-hidden="true" className="size-4" />
+                    Summary
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="h-10 bg-white"
+                    onClick={() =>
+                      selectedReportSession &&
+                      exportSessionCsv(selectedReportSession)
+                    }
+                    disabled={
+                      !selectedReportSession ||
+                      selectedReportEvents.length === 0
+                    }
                   >
                     <Download aria-hidden="true" className="size-4" />
                     CSV
@@ -1233,7 +1508,9 @@ export default function Home() {
                   id="report-session"
                   className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-base outline-none focus:border-teal-700 focus:ring-4 focus:ring-teal-100"
                   value={selectedReportSessionId}
-                  onChange={(event) => setSelectedReportSessionId(event.target.value)}
+                  onChange={(event) =>
+                    setSelectedReportSessionId(event.target.value)
+                  }
                 >
                   {sessions.map((session) => (
                     <option key={session.id} value={session.id}>
@@ -1260,7 +1537,9 @@ export default function Home() {
               title="Report counts"
               events={selectedReportEvents}
               durationMs={
-                selectedReportSession ? getSessionDuration(selectedReportSession, now) : 0
+                selectedReportSession
+                  ? getSessionDuration(selectedReportSession, now)
+                  : 0
               }
             />
           </section>
@@ -1304,14 +1583,16 @@ function StatusPanel({
       <dl className="mt-4 grid gap-2 text-sm">
         <div className="flex justify-between gap-3 rounded-lg bg-[#f7f2e8] px-3 py-2">
           <dt className="text-slate-600">Session</dt>
-          <dd className="font-semibold">{activeSession ? 'Running' : 'Stopped'}</dd>
+          <dd className="font-semibold">
+            {activeSession ? 'Running' : 'Stopped'}
+          </dd>
         </div>
         <div className="flex justify-between gap-3 rounded-lg bg-[#f7f2e8] px-3 py-2">
           <dt className="text-slate-600">Last tap</dt>
           <dd className="font-semibold">{formatTime(lastEvent?.timestamp)}</dd>
         </div>
         <div className="flex justify-between gap-3 rounded-lg bg-[#f7f2e8] px-3 py-2">
-          <dt className="text-slate-600">Sync queue</dt>
+          <dt className="text-slate-600">Unsynced</dt>
           <dd className="font-semibold">{pendingCount}</dd>
         </div>
       </dl>
@@ -1321,7 +1602,10 @@ function StatusPanel({
         onClick={onSync}
         disabled={isSyncing}
       >
-        <RefreshCw aria-hidden="true" className={cn('size-4', isSyncing && 'animate-spin')} />
+        <RefreshCw
+          aria-hidden="true"
+          className={cn('size-4', isSyncing && 'animate-spin')}
+        />
         {isSyncing ? 'Syncing' : 'Sync now'}
       </Button>
     </div>
@@ -1345,7 +1629,10 @@ function StatsPanel({
     <div className="rounded-lg border border-slate-300 bg-white p-4 shadow-sm">
       <div className="flex items-center justify-between gap-3">
         <h2 className="font-bold">{title}</h2>
-        <Badge variant="outline" className="h-7 rounded-lg border-slate-300 px-3 text-sm">
+        <Badge
+          variant="outline"
+          className="h-7 rounded-lg border-slate-300 px-3 text-sm"
+        >
           {total} total
         </Badge>
       </div>
@@ -1364,7 +1651,10 @@ function StatsPanel({
                 <span>{count}</span>
               </div>
               <div className="h-3 overflow-hidden rounded-lg bg-slate-100">
-                <div className={cn('h-full rounded-lg', vehicle.barClassName)} style={{ width }} />
+                <div
+                  className={cn('h-full rounded-lg', vehicle.barClassName)}
+                  style={{ width }}
+                />
               </div>
             </div>
           );
@@ -1420,13 +1710,21 @@ function ReportBody({
         <Metric label="Total" value={total.toString()} />
         <Metric label="Duration" value={formatDuration(durationMs)} />
         <Metric label="/ hour" value={Math.round(rate).toString()} />
-        <Metric label="Pending" value={events.filter((event) => event.syncState === 'pending').length.toString()} />
+        <Metric
+          label="Unsynced"
+          value={events
+            .filter((event) => event.syncState === 'pending')
+            .length.toString()}
+        />
       </div>
 
       <div className="rounded-lg border border-slate-300 bg-[#fbfaf5] p-4">
         <h3 className="font-bold">Session details</h3>
         <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
-          <ReportFact label="Started" value={formatDateTime(session.startTime)} />
+          <ReportFact
+            label="Started"
+            value={formatDateTime(session.startTime)}
+          />
           <ReportFact label="Ended" value={formatDateTime(session.endTime)} />
           <ReportFact label="Location" value={session.locationLabel} />
           <ReportFact label="GPS" value={coordsLabel(session.location)} />
@@ -1449,7 +1747,9 @@ function ReportBody({
 
               return (
                 <TableRow key={vehicle.id}>
-                  <TableCell className="font-medium">{vehicle.plural}</TableCell>
+                  <TableCell className="font-medium">
+                    {vehicle.plural}
+                  </TableCell>
                   <TableCell className="text-right">{count}</TableCell>
                   <TableCell className="text-right">{share}%</TableCell>
                 </TableRow>
@@ -1467,20 +1767,28 @@ function ReportBody({
             .reverse()
             .slice(0, 8)
             .map((event) => {
-              const vehicle = VEHICLE_UI.find((item) => item.id === event.vehicleType);
+              const vehicle = VEHICLE_UI.find(
+                (item) => item.id === event.vehicleType,
+              );
 
               return (
                 <div
                   key={event.id}
                   className="flex items-center justify-between gap-3 rounded-lg bg-white px-3 py-2 text-sm"
                 >
-                  <span className="font-semibold">{vehicle?.label ?? event.vehicleType}</span>
-                  <span className="text-slate-600">{formatTime(event.timestamp)}</span>
+                  <span className="font-semibold">
+                    {vehicle?.label ?? event.vehicleType}
+                  </span>
+                  <span className="text-slate-600">
+                    {formatTime(event.timestamp)}
+                  </span>
                 </div>
               );
             })}
           {events.length === 0 ? (
-            <p className="text-sm text-slate-600">No records in this session.</p>
+            <p className="text-sm text-slate-600">
+              No records in this session.
+            </p>
           ) : null}
         </div>
       </div>
