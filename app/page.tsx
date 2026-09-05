@@ -1081,7 +1081,7 @@ export default function Home() {
               </span>
               <div>
                 <p className="text-xs font-semibold uppercase text-slate-600">
-                  Vaasa field counter
+                  Field counter
                 </p>
                 <h1 className="text-2xl font-bold sm:text-3xl">
                   Traffic Counter
